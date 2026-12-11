@@ -1,0 +1,66 @@
+use Universidade_5by5
+go
+
+CREATE OR ALTER PROCEDURE SP_MostrarDisciplinasMatricula
+    @pCodigoMatricula INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    -- Variáveis locais
+    DECLARE @codigo INT,
+            @sigla  CHAR(6),
+            @faltas INT,
+            @presenca INT,
+            @situacao VARCHAR(20),
+            @nota1 NUMERIC(3,1),
+            @nota2 NUMERIC(3,1),
+            @sub NUMERIC(3,1),
+            @media_final NUMERIC(3,1);
+
+    PRINT 'Localizando as Disciplinas da Matrícula: '+CAST(@pCodigoMatricula AS VARCHAR(10))
+    DECLARE cur_disciplinas CURSOR LOCAL FAST_FORWARD FOR
+        SELECT dm.codigo_matricula,
+               dm.sigla_disciplina,
+               dm.faltas,
+               dm.presenca,
+               dm.situacao,
+               dm.nota1,
+               dm.nota2,
+               dm.sub,
+               dm.media_final
+        FROM Disciplina_matricula dm
+        WHERE dm.codigo_matricula = @pCodigoMatricula;
+
+    OPEN cur_disciplinas;
+
+    FETCH NEXT FROM cur_disciplinas
+        INTO @codigo, @sigla, @faltas, @presenca, @situacao,
+             @nota1, @nota2, @sub, @media_final;
+
+    WHILE @@FETCH_STATUS = 0
+    BEGIN
+        PRINT '   Disciplina: '          + RTRIM(@sigla) +
+              ' | Faltas: '              + ISNULL(CAST(@faltas AS VARCHAR(3)), '0') +
+              ' | Presença: '            + ISNULL(CAST(@presenca AS VARCHAR(3)), '0') +
+              ' | Situação: '            + ISNULL(@situacao, '----') +
+              ' | Nota1: '               + ISNULL(CAST(@nota1 AS VARCHAR(4)), '----') +
+              ' | Nota2: '               + ISNULL(CAST(@nota2 AS VARCHAR(4)), '----') +
+              ' | Sub: '                 + ISNULL(CAST(@sub AS VARCHAR(4)), '----') +
+              ' | Média Final: '         + ISNULL(CAST(@media_final AS VARCHAR(4)), '----');
+
+        FETCH NEXT FROM cur_disciplinas
+            INTO @codigo, @sigla, @faltas, @presenca, @situacao,
+                 @nota1, @nota2, @sub, @media_final;
+    END;
+    PRINT'' -- Pulando uma linha entre uma matrícula e outra
+
+    CLOSE cur_disciplinas;
+    DEALLOCATE cur_disciplinas;
+
+END;
+GO
+
+-- EXEC SP_MostrarDisciplinasMatricula 1;
+--DROP PROC SP_MostrarDisciplinasMatricula;
+ 

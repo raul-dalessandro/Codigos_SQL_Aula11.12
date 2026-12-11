@@ -1,0 +1,137 @@
+-- para ajustar os valores da SItuação das matrículas, alterei para 20 o tamanho em Disciplina_Matricula
+-- Segui o mesmo padrão e alterei em Matricula
+-- ALTER TABLE Disciplina_matricula ALTER COLUMN situacao VARCHAR(20) NOT NULL;
+-- ALTER TABLE Matricula            ALTER COLUMN situacao VARCHAR(20) NOT NULL;
+USE Universidade_5by5
+GO
+
+CREATE OR ALTER PROCEDURE SP_EncerrarSemestre
+    @pAno           INT,
+    @pSemestre      INT,
+    @pNotaAprovacao DECIMAL(4,1) = 6.0
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    -- Validação dos parâmetros obrigatórios
+    IF @pAno IS NULL OR @pSemestre IS NULL
+    BEGIN
+        -- Para mostrar mensagem de erro:
+        -- RAISERROR('Falha no processo: %s', valor1, valor2, @mensagemErro); 
+        -- valor1 -> Gravidade do erro (1 a 25)
+        -- valor2 -> Valor arbitrário (1 a 255) para identificar o ponto do código
+        -- Mensagem -> definido pelo desenvolvedor
+        RAISERROR('Os parâmetros @pAno e @pSemestre são obrigatórios.', 16, 1);
+        RETURN;
+    END;
+
+    DECLARE @codigoMatricula INT,
+            @ra              INT,
+            @totalMatriculas INT = 0;
+
+    -- Verifica se existem matrículas no período informado
+    SELECT @totalMatriculas = COUNT(*)
+    FROM Matricula
+    WHERE ano      = @pAno
+      AND semestre = @pSemestre;
+
+    IF @totalMatriculas = 0
+    BEGIN
+        PRINT 'Nenhuma matrícula encontrada para o ano ' + CAST(@pAno AS VARCHAR(4)) +
+              ' e semestre ' + CAST(@pSemestre AS VARCHAR(1)) + '.';
+        RETURN;  -- Sai da proc
+    END;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        DECLARE cur_matriculas CURSOR LOCAL FAST_FORWARD FOR
+            SELECT codigo, ra
+            FROM Matricula
+            WHERE ano      = @pAno
+              AND semestre = @pSemestre;
+
+        OPEN cur_matriculas;
+
+        FETCH NEXT FROM cur_matriculas
+            INTO @codigoMatricula, @ra;
+
+        WHILE @@FETCH_STATUS = 0
+        BEGIN
+            --    Atualiza a média final e a situação de cada disciplina da matrícula.
+            --    REGRA DE NEGÓCIO DOIS NÍVEIS:
+            --     a) FALTAS (primeira análise): se o aluno tiver mais de 25% de faltas
+            --        da carga horária da disciplina -> 'REPROVADO POR FALTA' (independente da nota).
+            --     b) NOTA (se passou nas faltas): recalculada a média com a regra da Sub
+            --        (substitui a MENOR entre nota1 e nota2), situação 'APROVADO'
+            --        ou 'REPROVADO POR NOTA'.
+            UPDATE dm
+            SET dm.media_final = novas.media_final,
+                dm.situacao    = CASE
+                                     -- faltas acima de 25% da carga horária
+                                     WHEN ISNULL(dm.faltas, 0) > (d.carga_horaria * 0.25)
+                                         THEN 'REPROVADO POR FALTA'
+                                     -- Segunda análise: nota
+                                     WHEN novas.media_final >= @pNotaAprovacao
+                                         THEN 'APROVADO'
+                                     ELSE 'REPROVADO POR NOTA'
+                                 END
+            FROM Disciplina_matricula dm
+            INNER JOIN Disciplina d
+                ON dm.sigla_disciplina = d.sigla
+            CROSS APPLY  --"Semelhante" a um JOIN
+            (
+                SELECT
+                    nota1_ajustada = CASE
+                                         WHEN dm.sub IS NOT NULL AND dm.nota1 <= dm.nota2
+                                             THEN dm.sub
+                                         ELSE dm.nota1
+                                     END,
+                    nota2_ajustada = CASE
+                                         WHEN dm.sub IS NOT NULL AND dm.nota1 <= dm.nota2
+                                             THEN dm.nota2
+                                         ELSE ISNULL(dm.sub, dm.nota2)
+                                     END
+            ) ajuste
+            CROSS APPLY  -- Outro "join"
+            (
+                SELECT media_final = ROUND((ajuste.nota1_ajustada + ajuste.nota2_ajustada) / 2.0, 1)
+            ) novas
+            WHERE dm.codigo_matricula = @codigoMatricula;
+
+            -- Agora que terminamos as médias das disciplinas matriculadas, vamos para encerrar a matrícula 
+            UPDATE Matricula
+            SET situacao = 'Encerrada'
+            WHERE codigo = @codigoMatricula;
+
+            PRINT 'Matrícula processada: RA ' + CAST(@ra AS VARCHAR(10)) +
+                  ' | Código: ' + CAST(@codigoMatricula AS VARCHAR(10));
+
+            FETCH NEXT FROM cur_matriculas
+                INTO @codigoMatricula, @ra;
+        END;
+
+        CLOSE cur_matriculas;
+        DEALLOCATE cur_matriculas;
+
+        COMMIT TRANSACTION;
+
+        PRINT 'Encerramento concluído. Matrículas processadas: ' + CAST(@totalMatriculas AS VARCHAR(10)) + '.';
+    END TRY -- Final do bloco do TRY da Transacao
+    BEGIN CATCH -- Tratamenot de erros caso acontecam
+        IF CURSOR_STATUS('local', 'cur_matriculas') = 1
+            CLOSE cur_matriculas;
+
+        IF CURSOR_STATUS('local', 'cur_matriculas') >= 0
+            DEALLOCATE cur_matriculas;
+
+        DECLARE @errMsg NVARCHAR(2048) = ERROR_MESSAGE(); --função do SQL Server que retorna o texto completo da mensagem de erro
+        DECLARE @errSev INT            = ERROR_SEVERITY();--função do SQL Server que retorna a severidade de erro
+        DECLARE @errSta INT            = ERROR_STATE();   --função do SQL Server que retorna o estdo do erro
+        -- Explicação do RAISERROR está no início da PROC
+        RAISERROR('Falha no encerramento: %s', @errSev, @errSta, @errMsg);
+    END CATCH;
+END;
+GO
+
+EXEC SP_EncerrarSemestre 2026, 2;

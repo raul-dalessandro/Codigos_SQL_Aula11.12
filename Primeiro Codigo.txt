@@ -1,0 +1,81 @@
+USE Universidade_5by5
+Go
+
+CREATE OR ALTER PROCEDURE SP_MostrarMatriculas
+    @pAno      INT,
+    @pSemestre INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    -- informações da SP / Parâmetros recebidos:
+    PRINT 'Banco atual: ' + DB_NAME();
+    PRINT 'Parâmetro Ano: ' + CAST(@pAno AS VARCHAR);
+    PRINT 'Parâmetro Semestre: ' + CAST(@pSemestre AS VARCHAR);
+    PRINT '';
+
+    DECLARE @qtd INT;
+    SELECT @qtd = COUNT(*)
+    FROM [dbo].[Matricula]
+    WHERE ano = @pAno AND semestre = @pSemestre;
+
+    PRINT 'Consulta para verificar quantos registros temos com as condições definidas (ANO/SEMESTRE):'
+    PRINT 'Quantidade de registros encontrados pela Consulta prévia: ' + CAST(@qtd AS VARCHAR);
+    PRINT '';
+
+    DECLARE @ra        INT,
+            @codigo    INT,
+            @ano       INT,
+            @semestre  INT,
+            @situacao  VARCHAR(15);
+
+    DECLARE cur_matriculas CURSOR LOCAL FAST_FORWARD FOR
+        SELECT ra, codigo, ano, semestre, situacao
+        FROM [dbo].[Matricula]
+        WHERE ano      = @pAno
+          AND semestre = @pSemestre;
+
+    OPEN cur_matriculas;
+
+    PRINT 'Cursor aberto. Quantidade de Linhas antes da FETCH: ' + CAST(@@CURSOR_ROWS AS VARCHAR);
+    PRINT 'Cursor aberto. Status antes do FETCH: ' + CAST(@@FETCH_STATUS AS VARCHAR);
+    PRINT ''
+    -- Se o valor for -1, é porque o SQLServer ainda não percorreu o cursor
+    -- FETCH NEXT FROM cursor - possíveis retorno de status:
+    --  0  FETCH foi bem-sucedido — há uma linha para processar
+    -- -1  FETCH falhou — chegou ao fim do cursor (não há mais linhas)
+    -- -2  Linha foi excluída entre a abertura e o fetch
+    -- -9  O cursor não foi aberto
+    --  Inconsistente com FAST_FORWARD
+
+
+    FETCH NEXT FROM cur_matriculas
+        INTO @ra, @codigo, @ano, @semestre, @situacao;
+
+    PRINT 'Status após FETCH: ' + CAST(@@FETCH_STATUS AS VARCHAR);
+    PRINT 'Linhas após FETCH: ' + CAST(@@CURSOR_ROWS AS VARCHAR);
+    PRINT '';
+
+    PRINT '>>>>>> ANTES DO LAÇO VERIFICADO PELO FETCH <<<<<<';
+    WHILE @@FETCH_STATUS = 0
+    BEGIN
+        PRINT 'RA: ' + CAST(@ra AS VARCHAR(10)) +
+              ' | Código: ' + CAST(@codigo AS VARCHAR(10)) +
+              ' | Ano: ' + CAST(@ano AS VARCHAR(4)) +
+              ' | Semestre: ' + CAST(@semestre AS VARCHAR(1)) +
+              ' | Situação: ' + ISNULL(@situacao, 'NULL');
+
+        FETCH NEXT FROM cur_matriculas
+            INTO @ra, @codigo, @ano, @semestre, @situacao;
+    END;
+
+    CLOSE cur_matriculas;
+    DEALLOCATE cur_matriculas;
+END;
+GO
+
+
+EXEC SP_MostrarMatriculas 2026,2;
+
+--DROP PROCEDURE SP_MostrarMatriculas;
+ 

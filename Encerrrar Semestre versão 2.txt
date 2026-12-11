@@ -1,0 +1,80 @@
+CREATE OR ALTER PROCEDURE SP_EncerrarSemestre
+    @pAno           INT,
+    @pSemestre      INT,
+    @pNotaAprovacao NUMERIC(3,1) = 6.0
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    declare @codigoMatricula int;
+    declare @ra int;
+    declare @qtd int;
+
+    -- Verifica quantas matrículas existem no ano/semestre
+    select @qtd = count(*)
+    from Matricula
+    where ano = @pAno and semestre = @pSemestre;
+
+    -- Se não existir nenhuma, sai da proc
+    if @qtd = 0
+    begin
+        print 'Nenhuma matrícula encontrada para o ano ' + cast(@pAno as varchar(4))
+              + ' e semestre ' + cast(@pSemestre as varchar(1)) + '.';
+        return;
+    end;
+
+    -- Abre um cursor com todas as matrículas do ano/semestre
+    declare cur CURSOR local fast_forward for
+        select codigo, ra
+        from Matricula
+        where ano = @pAno and semestre = @pSemestre;
+
+    open cur;
+
+    fetch next from cur into @codigoMatricula, @ra;
+
+    -- Percorre cada matrícula
+    while @@FETCH_STATUS = 0
+    begin
+        -- ATUALIZA CADA DISCIPLINA DA MATRÍCULA
+        update dm
+        set dm.media_final = round((dm.nota1 + dm.nota2) / 2.0, 1),
+            dm.situacao    = case
+                                -- faltas maiores que 25% da carga horária
+                                when isnull(dm.faltas, 0) > (d.carga_horaria * 0.25)
+                                    then 'REPROVADO POR FALTA'
+                                -- nota (considerando a Sub)
+                                when (case
+                                        when dm.sub is not null
+                                             then ( (case when dm.nota1 < dm.nota2 then dm.sub else dm.nota1 end)
+                                                  + (case when dm.nota1 < dm.nota2 then dm.nota2 else dm.sub end) ) / 2.0
+                                        else (dm.nota1 + dm.nota2) / 2.0
+                                      end) >= @pNotaAprovacao
+                                    then 'APROVADO'
+                                else 'REPROVADO POR NOTA'
+                              end
+        from Disciplina_matricula dm
+        inner join Disciplina d on dm.sigla_disciplina = d.sigla
+        where dm.codigo_matricula = @codigoMatricula;
+
+        -- ENCERRA A MATRÍCULA
+        update Matricula
+        set situacao = 'Encerrada'
+        where codigo = @codigoMatricula;
+
+        -- Mostra o que foi feito
+        print 'Matrícula processada: RA ' + cast(@ra as varchar(10))
+              + ' | Código: ' + cast(@codigoMatricula as varchar(10));
+
+        -- Vai para a próxima matrícula
+        fetch next from cur into @codigoMatricula, @ra;
+    end;
+
+    -- Fecha o cursor e libera a memória
+    close cur;
+    deallocate cur;
+
+    print 'Encerramento concluído. Matrículas processadas: ' + cast(@qtd as varchar(10)) + '.';
+END;
+GO
+ 
